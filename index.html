@@ -1,0 +1,132 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#14171a">
+<meta name="mobile-web-app-capable" content="yes">
+<title>PM2.5 Brescia</title>
+<style>
+/* VOICE: calm instrument, one big number per source
+   IDEA: a bedside air gauge
+   PICTURE: the garden reading, large, on its band colour
+   COLOUR and TYPE: deep ground, band colour as the only accent; system sans
+   LAYOUT: one column, garden first, ARPA stations below */
+:root{color-scheme:light dark;--bg:light-dark(#f4f5f2,#14171a);--card:light-dark(#fff,#1e2226);--ink:light-dark(#15181b,#eef0ee);--mut:light-dark(#5b636b,#9aa3ab)}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+main{max-width:520px;margin:auto;padding:16px}
+h1{font-size:20px;margin:4px 0 12px;display:flex;justify-content:space-between;align-items:center}
+button{font:inherit;min-height:44px;padding:0 14px;border-radius:10px;border:1px solid var(--mut);background:var(--card);color:var(--ink)}
+.hero{border-radius:18px;padding:18px;color:#111;margin-bottom:14px}
+.hero .v{font-size:clamp(64px,22vw,110px);font-weight:800;line-height:1}
+.hero .u{font-size:18px;font-weight:600}
+.hero .l{font-size:18px;font-weight:700;margin-top:4px}
+.hero small{display:block;margin-top:8px;font-size:13px;opacity:.8}
+.card{background:var(--card);border-radius:14px;padding:12px 14px;margin-bottom:14px}
+.row{display:flex;justify-content:space-between;align-items:center;padding:10px 0;border-top:1px solid color-mix(in srgb,var(--mut) 25%,transparent)}
+.row:first-of-type{border-top:0}
+.dot{display:inline-block;width:12px;height:12px;border-radius:50%;margin-right:8px;vertical-align:-1px}
+.num{font-weight:700;font-size:20px;white-space:nowrap}
+.mut{color:var(--mut);font-size:13px}
+h2{font-size:15px;margin:0 0 4px}
+input{font:16px system-ui;width:100%;min-height:44px;padding:8px;border-radius:8px;border:1px solid var(--mut);background:var(--bg);color:var(--ink);margin:4px 0 8px}
+details summary{cursor:pointer;min-height:44px;display:flex;align-items:center;color:var(--mut)}
+</style>
+</head>
+<body>
+<main>
+<h1>PM2.5 Brescia <button id="rf">Refresh</button></h1>
+
+<div class="hero" id="hero" style="background:#ccc">
+  <div class="mut" style="color:#111;opacity:.75">Garden, Mompiano · PurpleAir #<span id="sidT"></span></div>
+  <div><span class="v" id="pa">–</span> <span class="u">µg/m³</span></div>
+  <div class="l" id="paL">Loading…</div>
+  <small id="paS"></small>
+</div>
+
+<div class="card">
+  <h2>ARPA Lombardia stations (daily mean)</h2>
+  <div class="mut" id="arpaD">Loading…</div>
+  <div id="arpa"></div>
+</div>
+
+<div class="card mut">
+  Colours: green ≤15 (WHO daily guideline), yellow ≤25, orange ≤50, red ≤75, purple above.
+  ARPA PM2.5 is measured as a 24-hour average and published the next day, so it is never live.
+  The garden value is the 2-minute reading with the US EPA humidity correction for PurpleAir sensors.
+</div>
+
+<details class="card">
+  <summary>Settings</summary>
+  <label>PurpleAir read API key<input id="key" autocomplete="off" spellcheck="false"></label>
+  <label>Sensor index<input id="sid" inputmode="numeric"></label>
+  <button id="save">Save</button> <span class="mut" id="saved"></span>
+</details>
+</main>
+<script>
+{
+const ARPA=[["9984","Villaggio Sereno"],["20492","S. Polo"],["30158","Broletto"],["20564","v. Tartaglia"]];
+const $=id=>document.getElementById(id);
+const ls={get(k,d){try{return localStorage.getItem(k)??d}catch(e){return d}},set(k,v){try{localStorage.setItem(k,v)}catch(e){}}};
+const band=v=>v==null?["#ccc","No data"]:v<=15?["#5ccb6f","Good"]:v<=25?["#f2d544","Fair"]:v<=50?["#f39a3d","Poor"]:v<=75?["#e8534a","Very poor"]:["#a05cc8","Extremely poor"];
+const fmtT=d=>d.toLocaleString("it-IT",{weekday:"short",day:"numeric",month:"short",hour:"2-digit",minute:"2-digit"});
+
+$("key").value=ls.get("pa_key","");
+$("sid").value=ls.get("pa_sid","289578");
+$("save").onclick=()=>{ls.set("pa_key",$("key").value.trim());ls.set("pa_sid",$("sid").value.trim());$("saved").textContent="Saved";load()};
+$("rf").onclick=()=>load();
+
+// US EPA correction (Barkjohn et al. 2021), valid for cf_1 below about 343
+const epa=(cf,rh)=>Math.max(0,0.524*cf-0.0862*rh+5.75);
+
+async function purple(){
+  const key=ls.get("pa_key",""), sid=ls.get("pa_sid","289578");
+  $("sidT").textContent=sid;
+  if(!key){$("paL").textContent="Add the PurpleAir key in Settings";return}
+  try{
+    const r=await fetch(`https://api.purpleair.com/v1/sensors/${encodeURIComponent(sid)}?fields=pm2.5_cf_1,pm2.5_atm,humidity,last_seen`,{headers:{"X-API-Key":key}});
+    const j=await r.json();
+    if(!r.ok) throw new Error(j.description||r.status);
+    const s=j.sensor, raw=s["pm2.5_atm"], cf=s["pm2.5_cf_1"], rh=s.humidity;
+    const v=(cf!=null&&rh!=null)?epa(cf,rh):raw;
+    const [c,l]=band(v);
+    $("hero").style.background=c;
+    $("pa").textContent=v==null?"–":Math.round(v);
+    $("paL").textContent=l;
+    const age=Math.round((Date.now()/1000-s.last_seen)/60);
+    $("paS").textContent=`Raw ${raw?.toFixed(1)} µg/m³ · humidity ${rh}% · sensor seen ${age<1?"just now":age+" min ago"} · updated ${fmtT(new Date())}`;
+    ls.set("pa_last",JSON.stringify({v,t:Date.now()}));
+  }catch(e){$("paL").textContent="PurpleAir error: "+e.message}
+}
+
+async function arpa(){
+  const ids=ARPA.map(a=>`'${a[0]}'`).join(",");
+  const url=`https://www.dati.lombardia.it/resource/nicp-bhqi.json?$where=idsensore in(${ids}) AND stato='VA' AND valore>=0&$order=data DESC&$limit=40`;
+  try{
+    const rows=await (await fetch(url)).json();
+    const latest={};
+    for(const r of rows) if(!latest[r.idsensore]) latest[r.idsensore]=r;
+    $("arpa").innerHTML="";
+    const day=Object.values(latest).map(r=>r.data).sort().pop()||null;
+    for(const [id,name] of ARPA){
+      const r=latest[id], v=r?Number(r.valore):null, [c]=band(v);
+      const d=document.createElement("div"); d.className="row";
+      d.innerHTML=`<span><span class="dot"></span><span class="n"></span></span><span class="num"></span>`;
+      d.querySelector(".dot").style.background=c;
+      d.querySelector(".n").textContent=name+(r&&day&&r.data<day?" ("+r.data.slice(5,10)+")":"");
+      d.querySelector(".num").textContent=v==null?"–":v+" µg/m³";
+      $("arpa").appendChild(d);
+    }
+    $("arpaD").textContent=day?"Day "+new Date(day.slice(0,10)+"T12:00").toLocaleDateString("it-IT",{weekday:"long",day:"numeric",month:"long"}):"No data";
+  }catch(e){$("arpaD").textContent="ARPA error: "+e.message}
+}
+
+function load(){purple();arpa()}
+load();
+setInterval(purple,5*60*1000);
+document.addEventListener("visibilitychange",()=>{if(!document.hidden)load()});
+}
+</script>
+</body>
+</html>
