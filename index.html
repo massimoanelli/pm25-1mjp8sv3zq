@@ -81,6 +81,9 @@ const ls={get(k,d){try{return localStorage.getItem(k)??d}catch(e){return d}},set
 const band=v=>v==null?["#ccc","No data"]:v<=15?["#5ccb6f","Good"]:v<=25?["#f2d544","Fair"]:v<=50?["#f39a3d","Poor"]:v<=75?["#e8534a","Very poor"]:["#a05cc8","Extremely poor"];
 const fmtT=d=>d.toLocaleString("it-IT",{weekday:"short",day:"numeric",month:"short",hour:"2-digit",minute:"2-digit"});
 
+// A link ending in #key=... saves the key on this phone and is then removed from the address bar.
+// The key never goes into the page's code, which is public on GitHub.
+{const m=location.hash.match(/key=([0-9A-Fa-f-]{20,})/); if(m){ls.set("pa_key",m[1]);ls.set("pa_last","null");history.replaceState(null,"",location.pathname)}}
 $("key").value=ls.get("pa_key","");
 $("sid").value=ls.get("pa_sid","289578");
 const WIN={h0:"6",h1:"24",m0:"10",m1:"4",off:"7,19"};
