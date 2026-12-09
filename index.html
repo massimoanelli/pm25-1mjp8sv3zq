@@ -55,7 +55,7 @@ details summary{cursor:pointer;min-height:44px;display:flex;align-items:center;c
   Colours: green ≤15 (WHO daily guideline), yellow ≤25, orange ≤50, red ≤75, purple above.
   ARPA PM2.5 is measured as a 24-hour average and published the next day, so it is never live.
   The garden value is the sensor's latest reading with the US EPA humidity correction for PurpleAir sensors.
-  To save PurpleAir points it is fetched at most once an hour, only in the hours and months set in Settings (default 06:00–24:00, October to April), and kept on this phone in between.
+  To save PurpleAir points it is fetched at most once an hour, only in the hours and months set in Settings (default 06:00–24:00, October to April). From May to September it is fetched only once after 07:00 and once after 19:00. The page cannot wake up by itself: it fetches when you open it. The reading is kept on this phone in between.
 </div>
 
 <details class="card">
@@ -67,6 +67,7 @@ details summary{cursor:pointer;min-height:44px;display:flex;align-items:center;c
   <label>Hours to (1–24, 24 = midnight)<input id="h1" inputmode="numeric"></label>
   <label>Months from (1–12)<input id="m0" inputmode="numeric"></label>
   <label>Months to (1–12)<input id="m1" inputmode="numeric"></label>
+  <label>Rest of the year: check times (hours, comma-separated)<input id="off"></label>
   <button id="save">Save</button> <span class="mut" id="saved"></span>
 </details>
 </main>
@@ -80,14 +81,37 @@ const fmtT=d=>d.toLocaleString("it-IT",{weekday:"short",day:"numeric",month:"sho
 
 $("key").value=ls.get("pa_key","");
 $("sid").value=ls.get("pa_sid","289578");
-const WIN={h0:"6",h1:"24",m0:"10",m1:"4"};
+const WIN={h0:"6",h1:"24",m0:"10",m1:"4",off:"7,19"};
 for(const k in WIN) $(k).value=ls.get("pa_"+k,WIN[k]);
 // Season and hours when PurpleAir may be called; months wrap over the new year (Oct to Apr)
-function active(now=new Date()){
-  const n=k=>Number(ls.get("pa_"+k,WIN[k]));
-  const h=now.getHours(), m=now.getMonth()+1, m0=n("m0"), m1=n("m1");
-  const inM=m0<=m1?(m>=m0&&m<=m1):(m>=m0||m<=m1);
-  return inM&&h>=n("h0")&&h<n("h1");
+const n=k=>Number(ls.get("pa_"+k,WIN[k]));
+function season(now=new Date()){
+  const m=now.getMonth()+1, m0=n("m0"), m1=n("m1");
+  return m0<=m1?(m>=m0&&m<=m1):(m>=m0||m<=m1);
+}
+function active(now=new Date()){const h=now.getHours();return season(now)&&h>=n("h0")&&h<n("h1")}
+// Rest of the year: the most recent check time (e.g. 07:00 or 19:00) at or before now
+function lastSlot(now=new Date()){
+  const hs=String(ls.get("pa_off",WIN.off)).split(",").map(Number).filter(h=>h>=0&&h<24).sort((a,b)=>a-b);
+  if(!hs.length) return null;
+  for(let back=0;back<2;back++){
+    const d=new Date(now); d.setDate(d.getDate()-back);
+    for(const h of [...hs].reverse()){d.setHours(h,0,0,0); if(d<=now) return d.getTime()}
+  }
+  return null;
+}
+function nextSlot(now=new Date()){
+  const hs=String(ls.get("pa_off",WIN.off)).split(",").map(Number).filter(h=>h>=0&&h<24).sort((a,b)=>a-b);
+  for(let fwd=0;fwd<2;fwd++){
+    const d=new Date(now); d.setDate(d.getDate()+fwd);
+    for(const h of hs){d.setHours(h,0,0,0); if(d>now) return d}
+  }
+  return null;
+}
+// Should the API be called now, given when the last reading was taken?
+function due(lastT,now=new Date()){
+  if(season(now)) return active(now)&&(!lastT||now-lastT>=HOUR);
+  const sl=lastSlot(now); return sl!=null&&(!lastT||lastT<sl);
 }
 $("save").onclick=()=>{ls.set("pa_key",$("key").value.trim());ls.set("pa_sid",$("sid").value.trim());for(const k in WIN) ls.set("pa_"+k,$(k).value.trim()||WIN[k]);ls.set("pa_last","null");$("saved").textContent="Saved";load()};
 $("rf").onclick=()=>load();
@@ -103,15 +127,15 @@ function showPA(d){
   $("hero").style.background=c;
   $("pa").textContent=d.v==null?"–":Math.round(d.v);
   $("paL").textContent=l;
-  $("paS").textContent=`Humidity ${d.rh}% · reading of ${fmtT(new Date(d.ts*1000))} · `+(active()?`next check after ${fmtT(new Date(d.t+HOUR))}`:"paused outside the set hours and months");
+  $("paS").textContent=`Humidity ${d.rh}% · reading of ${fmtT(new Date(d.ts*1000))} · `+(season()?(active()?`next check after ${fmtT(new Date(d.t+HOUR))}`:"paused outside the set hours"):`next check after ${(s=>s?fmtT(s):"–")(nextSlot())} (off-season)`);
 }
 async function purple(){
   const key=ls.get("pa_key",""), sid=ls.get("pa_sid","289578");
   $("sidT").textContent=sid;
   if(!key){$("paL").textContent="Add the PurpleAir key in Settings";return}
   let last=null; try{last=JSON.parse(ls.get("pa_last","null"))}catch(e){}
-  if(last&&last.sid===sid&&(Date.now()-last.t<HOUR||!active())){showPA(last);return}
-  if(!active()){$("paL").textContent="Paused: outside the set hours and months";return}
+  const okLast=last&&last.sid===sid;
+  if(!due(okLast?last.t:null)){ if(okLast) showPA(last); else $("paL").textContent="Paused until the next check time"; return}
   try{
     const r=await fetch(`https://api.purpleair.com/v1/sensors/${encodeURIComponent(sid)}?fields=pm2.5_cf_1,humidity`,{headers:{"X-API-Key":key}});
     const j=await r.json();
