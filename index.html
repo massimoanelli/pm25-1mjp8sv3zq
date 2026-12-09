@@ -54,7 +54,8 @@ details summary{cursor:pointer;min-height:44px;display:flex;align-items:center;c
 <div class="card mut">
   Colours: green ≤15 (WHO daily guideline), yellow ≤25, orange ≤50, red ≤75, purple above.
   ARPA PM2.5 is measured as a 24-hour average and published the next day, so it is never live.
-  The garden value is the 2-minute reading with the US EPA humidity correction for PurpleAir sensors.
+  The garden value is the sensor's latest reading with the US EPA humidity correction for PurpleAir sensors.
+  To save PurpleAir points it is fetched at most once an hour and kept on this phone in between.
 </div>
 
 <details class="card">
@@ -74,30 +75,37 @@ const fmtT=d=>d.toLocaleString("it-IT",{weekday:"short",day:"numeric",month:"sho
 
 $("key").value=ls.get("pa_key","");
 $("sid").value=ls.get("pa_sid","289578");
-$("save").onclick=()=>{ls.set("pa_key",$("key").value.trim());ls.set("pa_sid",$("sid").value.trim());$("saved").textContent="Saved";load()};
+$("save").onclick=()=>{ls.set("pa_key",$("key").value.trim());ls.set("pa_sid",$("sid").value.trim());ls.set("pa_last","null");$("saved").textContent="Saved";load()};
 $("rf").onclick=()=>load();
 
 // US EPA correction (Barkjohn et al. 2021), valid for cf_1 below about 343
 const epa=(cf,rh)=>Math.max(0,0.524*cf-0.0862*rh+5.75);
 
+// Points saving: one sensor, two fields only, and at most one API call per hour.
+// The last reading is kept on the phone and shown until it is an hour old.
+const HOUR=60*60*1000;
+function showPA(d){
+  const [c,l]=band(d.v);
+  $("hero").style.background=c;
+  $("pa").textContent=d.v==null?"–":Math.round(d.v);
+  $("paL").textContent=l;
+  $("paS").textContent=`Humidity ${d.rh}% · reading of ${fmtT(new Date(d.ts*1000))} · next check after ${fmtT(new Date(d.t+HOUR))}`;
+}
 async function purple(){
   const key=ls.get("pa_key",""), sid=ls.get("pa_sid","289578");
   $("sidT").textContent=sid;
   if(!key){$("paL").textContent="Add the PurpleAir key in Settings";return}
+  let last=null; try{last=JSON.parse(ls.get("pa_last","null"))}catch(e){}
+  if(last&&last.sid===sid&&Date.now()-last.t<HOUR){showPA(last);return}
   try{
-    const r=await fetch(`https://api.purpleair.com/v1/sensors/${encodeURIComponent(sid)}?fields=pm2.5_cf_1,pm2.5_atm,humidity,last_seen`,{headers:{"X-API-Key":key}});
+    const r=await fetch(`https://api.purpleair.com/v1/sensors/${encodeURIComponent(sid)}?fields=pm2.5_cf_1,humidity`,{headers:{"X-API-Key":key}});
     const j=await r.json();
     if(!r.ok) throw new Error(j.description||r.status);
-    const s=j.sensor, raw=s["pm2.5_atm"], cf=s["pm2.5_cf_1"], rh=s.humidity;
-    const v=(cf!=null&&rh!=null)?epa(cf,rh):raw;
-    const [c,l]=band(v);
-    $("hero").style.background=c;
-    $("pa").textContent=v==null?"–":Math.round(v);
-    $("paL").textContent=l;
-    const age=Math.round((Date.now()/1000-s.last_seen)/60);
-    $("paS").textContent=`Raw ${raw?.toFixed(1)} µg/m³ · humidity ${rh}% · sensor seen ${age<1?"just now":age+" min ago"} · updated ${fmtT(new Date())}`;
-    ls.set("pa_last",JSON.stringify({v,t:Date.now()}));
-  }catch(e){$("paL").textContent="PurpleAir error: "+e.message}
+    const s=j.sensor, cf=s["pm2.5_cf_1"], rh=s.humidity;
+    const d={sid,v:(cf!=null&&rh!=null)?epa(cf,rh):cf,rh,ts:j.data_time_stamp||j.time_stamp,t:Date.now()};
+    ls.set("pa_last",JSON.stringify(d));
+    showPA(d);
+  }catch(e){$("paL").textContent="PurpleAir error: "+e.message; if(last) showPA(last)}
 }
 
 async function arpa(){
@@ -124,7 +132,7 @@ async function arpa(){
 
 function load(){purple();arpa()}
 load();
-setInterval(purple,5*60*1000);
+setInterval(purple,10*60*1000); // only calls the API when the stored reading is over an hour old
 document.addEventListener("visibilitychange",()=>{if(!document.hidden)load()});
 }
 </script>
