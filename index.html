@@ -120,6 +120,8 @@ function due(lastT,now=new Date()){
 }
 $("save").onclick=()=>{ls.set("pa_key",$("key").value.trim());ls.set("pa_sid",$("sid").value.trim());for(const k in WIN) ls.set("pa_"+k,$(k).value.trim()||WIN[k]);ls.set("pa_last","null");$("saved").textContent="Saved";load()};
 $("rf").onclick=()=>load();
+// Reload when the page comes back to the screen (phones resume old tabs without reloading)
+document.addEventListener("visibilitychange",()=>{if(document.visibilityState==="visible") load()});
 
 // US EPA correction (Barkjohn et al. 2021), valid for cf_1 below about 343
 const epa=(cf,rh)=>Math.max(0,0.524*cf-0.0862*rh+5.75);
@@ -131,7 +133,8 @@ function showPA(d){
   const [c,l]=band(d.v);
   $("hero").style.background=c;
   $("pa").textContent=d.v==null?"–":Math.round(d.v);
-  $("paL").textContent=l;
+  const age=d.ts?Date.now()-d.ts*1000:0;
+  $("paL").textContent=age>90*60*1000?`${l} · OLD READING (${Math.round(age/HOUR)} h old)`:l;
   $("paS").textContent=`Humidity ${d.rh}% · reading of ${fmtT(new Date(d.ts*1000))} · `+(season()?(active()?`next check after ${fmtT(new Date(d.t+HOUR))}`:"paused outside the set hours"):`next check after ${(s=>s?fmtT(s):"–")(nextSlot())} (off-season)`);
 }
 async function purple(){
@@ -142,7 +145,7 @@ async function purple(){
   const okLast=last&&last.sid===sid;
   if(!due(okLast?last.t:null)){ if(okLast) showPA(last); else $("paL").textContent="Paused until the next check time"; return}
   try{
-    const r=await fetch(`https://api.purpleair.com/v1/sensors/${encodeURIComponent(sid)}?fields=pm2.5_cf_1,humidity`,{headers:{"X-API-Key":key}});
+    const r=await fetch(`https://api.purpleair.com/v1/sensors/${encodeURIComponent(sid)}?fields=pm2.5_cf_1,humidity`,{headers:{"X-API-Key":key},cache:"no-store"});
     const j=await r.json();
     if(!r.ok) throw new Error(j.description||r.status);
     const s=j.sensor, cf=s["pm2.5_cf_1"], rh=s.humidity;
