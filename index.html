@@ -120,8 +120,6 @@ function due(lastT,now=new Date()){
 }
 $("save").onclick=()=>{ls.set("pa_key",$("key").value.trim());ls.set("pa_sid",$("sid").value.trim());for(const k in WIN) ls.set("pa_"+k,$(k).value.trim()||WIN[k]);ls.set("pa_last","null");$("saved").textContent="Saved";load()};
 $("rf").onclick=()=>load();
-// Reload when the page comes back to the screen (phones resume old tabs without reloading)
-document.addEventListener("visibilitychange",()=>{if(document.visibilityState==="visible") load()});
 
 // US EPA correction (Barkjohn et al. 2021), valid for cf_1 below about 343
 const epa=(cf,rh)=>Math.max(0,0.524*cf-0.0862*rh+5.75);
